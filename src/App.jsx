@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { Component, useState, useEffect } from "react";
 import { DB, gh } from "./db.js";
 import {
   ChevronRight, CheckCircle,
@@ -41,7 +41,15 @@ const css = `
   @keyframes pulse-ring{0%,100%{opacity:.4;transform:scale(1)}50%{opacity:.1;transform:scale(1.22)}}
   input{box-sizing:border-box;outline:none} input::placeholder{color:#94a3b8}
   ::-webkit-scrollbar{width:3px} ::-webkit-scrollbar-track{background:#0f172a} ::-webkit-scrollbar-thumb{background:#334155;border-radius:2px}
-  @media print{body{background:white!important;color:black!important} .no-print{display:none!important} .print-card{background:white!important;border:1px solid #ccc!important;color:black!important} .print-sku{color:#1d4ed8!important} .print-brand{color:#555!important}}
+  @media print{
+    html,body,#root{background:white!important;min-height:0!important}
+    #root *{color:black!important}
+    .no-print{display:none!important}
+    .print-page{min-height:0!important;padding:0!important}
+    .print-card{background:white!important;border:1px solid #ccc!important;break-inside:avoid}
+    #root .print-sku{color:#1d4ed8!important}
+    #root .print-brand{color:#555!important}
+  }
   button{font-family:'DM Sans',sans-serif;}
   .hov{position:relative;cursor:pointer;transition:transform 200ms ease-out,box-shadow 200ms ease-out;}
   .hov:hover{transform:scale(1.20);box-shadow:0 8px 28px rgba(59,130,246,.30);z-index:2;}
@@ -55,6 +63,39 @@ const G = {
   mono: { fontFamily: "monospace" },
 };
 const card = { width: "100%", borderRadius: 13, background: "rgba(30,41,59,0.95)", border: "1px solid rgba(71,85,105,0.8)", cursor: "pointer", textAlign: "left", display: "flex", alignItems: "center", gap: 12, transition: "all .16s ease", color: "white", padding: "14px 16px" };
+
+// ─── Armazenamento local ──────────────────────────────────────────────────────
+function loadList(key) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(value) ? value : [];
+  } catch { return []; }
+}
+
+// Identifica a consulta pelo caminho completo: o SKU não serve, pois vários itens não têm SKU ou o compartilham.
+const HISTORY_ID_FIELDS = ["brand", "family", "line", "body", "tlxPlatform", "objective", "subtype", "gengivalHeight"];
+const historyId = (item) => JSON.stringify(HISTORY_ID_FIELDS.map(f => item[f] ?? null));
+
+// Rede de segurança: um erro de renderização mostra uma saída em vez de tela branca.
+class ErrorBoundary extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error) { console.error("Erro ao renderizar a tela:", error); }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <Unavailable title="Algo deu errado nesta tela" text="Volte ao início e tente novamente." onReset={this.props.onReset} />;
+  }
+}
+
+function Unavailable({ title, text, onReset }) {
+  return (
+    <div role="alert" style={{ ...G.page, alignItems: "center", justifyContent: "center", textAlign: "center" }}>
+      <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "white" }}>{title}</h2>
+      <p style={{ margin: 0, fontSize: 12, color: "#94a3b8", lineHeight: 1.5 }}>{text}</p>
+      <button type="button" onClick={onReset} style={{ padding: "12px 20px", borderRadius: 11, border: "1px solid #475569", background: "rgba(30,41,59,0.9)", color: "#cbd5e1", fontSize: 12, fontWeight: 600, cursor: "pointer" }}>↩ Voltar ao início</button>
+    </div>
+  );
+}
 
 // ─── Componentes UI ───────────────────────────────────────────────────────────
 function Logo() {
@@ -151,7 +192,7 @@ function HomeScreen({ go, history, clearHistory }) {
                       </div>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 11, fontWeight: 600, color: "white", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{item.name}</div>
-                        <div style={{ fontSize: 9, color: "#60a5fa", fontFamily: "monospace", marginTop: 1 }}>{item.sku}</div>
+                        <div style={{ fontSize: 9, color: "#60a5fa", fontFamily: "monospace", marginTop: 1 }}>{item.sku || "REF a verificar"}</div>
                       </div>
                     </div>
                     <span style={{ fontSize: 12, color: "#475569", flexShrink: 0 }}>→</span>
@@ -812,14 +853,14 @@ function Result({ state, go, addToCart, reset, addToHistory }) {
   const [added, setAdded] = useState(false);
   const [copied, setCopied] = useState(false);
   const brand = DB[state.brand];
-  const fam = brand.families[state.family];
-  const line = fam.lines[state.line];
-  const obj = line.objectives[state.objective];
-  const st = obj.subtypes.find(s => s.key === state.subtype);
-  const isTLX = !!line.isTLX;
+  const fam = brand?.families[state.family];
+  const line = fam?.lines[state.line];
+  const obj = line?.objectives[state.objective];
+  const st = obj?.subtypes.find(s => s.key === state.subtype);
+  const isTLX = !!line?.isTLX;
   const comp = st?.heights?.[isTLX ? "unico" : state.gengivalHeight];
   const tlxPlat = isTLX ? line.tlxPlatforms?.find(p => p.key === state.tlxPlatform) : null;
-  const bodyOpt = line.hasBodySelect && state.body ? line.bodyOptions?.find(b => b.key === state.body) : null;
+  const bodyOpt = line?.hasBodySelect && state.body ? line.bodyOptions?.find(b => b.key === state.body) : null;
   const backScreen = isTLX ? "subtypeSelect" : "heightSelect";
 
   useEffect(() => {
@@ -833,7 +874,8 @@ function Result({ state, go, addToCart, reset, addToHistory }) {
     }
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!comp) return <div style={{ padding: 20, color: "white" }}><p>Componente não encontrado.</p><button onClick={reset} style={{ color: "#3b82f6", background: "none", border: "none", cursor: "pointer" }}>↩ Recomeçar</button></div>;
+  // Consultas salvas podem apontar para linhas que saíram ou mudaram de lugar no banco.
+  if (!comp) return <Unavailable title="Componente não encontrado" text="Esta consulta foi salva em uma versão anterior do app e o componente mudou de lugar. Faça a consulta novamente." onReset={reset} />;
 
   return (
     <div style={G.page} className="fadein">
@@ -976,9 +1018,9 @@ function CartScreen({ cart, removeFromCart, clearCart, go }) {
   const brandSites = [...new Set(cart.map(i => i.brandSite).filter(Boolean))];
 
   return (
-    <div style={G.page} className="fadein">
+    <div style={G.page} className="fadein print-page">
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 16 }}>
-        <Back onClick={() => go("home", {}, "back")} />
+        <div className="no-print"><Back onClick={() => go("home", {}, "back")} /></div>
         <h2 style={{ margin: 0, fontSize: 16, fontWeight: 700, color: "white" }}>🛒 Revisão do Pedido</h2>
         <span style={{ marginLeft: "auto", fontSize: 11, color: "#94a3b8" }}>{cart.length} item(s)</span>
       </div>
@@ -998,7 +1040,7 @@ function CartScreen({ cart, removeFromCart, clearCart, go }) {
               <div key={item.id} className="print-card" style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", padding: "10px 12px", borderRadius: 10, background: "rgba(30,41,59,0.9)", border: "1px solid #334155", marginBottom: 6 }}>
                 <div>
                   <div style={{ fontSize: 12, color: "white", fontWeight: 600 }}>{item.name}</div>
-                  <div className="print-sku" style={{ fontSize: 10, color: "#60a5fa", fontFamily: "monospace", marginTop: 2 }}>REF: {item.sku}</div>
+                  <div className="print-sku" style={{ fontSize: 10, color: "#60a5fa", fontFamily: "monospace", marginTop: 2 }}>REF: {item.sku || `(verificar no eShop ${item.brandLabel || "do fabricante"})`}</div>
                   {item.brandLabel && <div className="print-brand" style={{ fontSize: 10, color: "#94a3b8", marginTop: 2 }}>{item.brandLabel}</div>}
                 </div>
                 <button onClick={() => removeFromCart(item.id)} className="no-print" aria-label={`Remover ${item.name}`}
@@ -1036,15 +1078,15 @@ export default function App() {
   const [screen, setScreen] = useState("home");
   const [slideDir, setSlideDir] = useState("forward");
   const [state, setState] = useState({});
-  const [cart, setCart] = useState(() => { try { return JSON.parse(localStorage.getItem("sartori_cart") || "[]"); } catch { return []; } });
+  const [cart, setCart] = useState(() => loadList("sartori_cart"));
   const [aiOpen, setAiOpen] = useState(false);
   const [aiInput, setAiInput] = useState("");
   const [aiReply, setAiReply] = useState("");
   const [aiLoading, setAiLoading] = useState(false);
-  const [favorites, setFavorites] = useState(() => { try { return JSON.parse(localStorage.getItem("fav_brands") || "[]"); } catch { return []; } });
+  const [favorites, setFavorites] = useState(() => loadList("fav_brands"));
   const [favOpen, setFavOpen] = useState(false);
 
-  const [history, setHistory] = useState(() => { try { return JSON.parse(localStorage.getItem("sartori_history") || "[]"); } catch { return []; } });
+  const [history, setHistory] = useState(() => loadList("sartori_history"));
   const [fbOpen, setFbOpen] = useState(false);
   const [fbType, setFbType] = useState("Bug");
   const [fbMsg, setFbMsg] = useState("");
@@ -1057,7 +1099,8 @@ export default function App() {
   const reset = () => { setState({}); setScreen("home"); };
   const addToCart = (item) => setCart(prev => { const next = [...prev, item]; localStorage.setItem("sartori_cart", JSON.stringify(next)); return next; });
   const addToHistory = (item) => setHistory(prev => {
-    const dedup = prev.filter(h => h.sku !== item.sku);
+    const id = historyId(item);
+    const dedup = prev.filter(h => historyId(h) !== id);
     const next = [item, ...dedup].slice(0, 5);
     localStorage.setItem("sartori_history", JSON.stringify(next));
     return next;
@@ -1120,12 +1163,12 @@ export default function App() {
     <div style={{ width: "100%", maxWidth: 430, minHeight: "100vh", position: "relative", color: "white" }}>
       <Sty />
       <div key={screen} className={slideDir === "back" ? "fadein-back" : "fadein"} style={{ width: "100%" }}>
-        {screens[screen] || screens.home}
+        <ErrorBoundary onReset={reset}>{screens[screen] || screens.home}</ErrorBoundary>
       </div>
 
       {/* Botão flutuante Favoritos */}
       {favorites.length > 0 && (
-        <div style={{ position: "fixed", bottom: FEEDBACK_BAR_HEIGHT + 16, left: 16, zIndex: 101, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
+        <div className="no-print" style={{ position: "fixed", bottom: FEEDBACK_BAR_HEIGHT + 16, left: 16, zIndex: 101, display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 8 }}>
           {favOpen && (
             <div style={{ background: "rgba(15,23,42,0.97)", border: "1px solid #f59e0b", borderRadius: 12, padding: "10px 12px", minWidth: 180, boxShadow: "0 4px 20px rgba(245,158,11,.2)" }}>
               <div style={{ fontSize: 10, color: "#f59e0b", fontWeight: 700, marginBottom: 8, textTransform: "uppercase", letterSpacing: 1 }}>Acesso rápido</div>
@@ -1146,7 +1189,7 @@ export default function App() {
       )}
 
       {/* Botões flutuantes direita: IA (baixo) + Carrinho (acima da IA quando visível) */}
-      <div style={{ position: "fixed", bottom: FEEDBACK_BAR_HEIGHT + 16, right: 16, zIndex: 101, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
+      <div className="no-print" style={{ position: "fixed", bottom: FEEDBACK_BAR_HEIGHT + 16, right: 16, zIndex: 101, display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 8 }}>
         {aiOpen && (
           <div style={{ background: "rgba(15,23,42,0.97)", border: "1px solid #3b82f6", borderRadius: 14, padding: "14px", width: 280, boxShadow: "0 4px 24px rgba(59,130,246,.3)" }}>
             <div style={{ fontSize: 11, fontWeight: 700, color: "#60a5fa", marginBottom: 10 }}>🤖 Assistente Clínico</div>
@@ -1196,7 +1239,7 @@ export default function App() {
       </div>
 
       {/* ── Barra de feedback fixa no fundo ───────────────────────────── */}
-      <div style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 90, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
+      <div className="no-print" style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 90, display: "flex", justifyContent: "center", pointerEvents: "none" }}>
         <div style={{ width: "100%", maxWidth: 430, height: FEEDBACK_BAR_HEIGHT, padding: "10px 16px 14px", background: "rgba(15,23,42,0.92)", backdropFilter: "blur(10px)", WebkitBackdropFilter: "blur(10px)", borderTop: "1px solid rgba(71,85,105,0.5)", pointerEvents: "auto", boxSizing: "border-box" }}>
           <button
             onClick={() => { setFbOpen(true); setFbDone(false); setFbError(false); setFbMsg(""); setFbType("Bug"); setFbTimestamp(new Date()); }}
